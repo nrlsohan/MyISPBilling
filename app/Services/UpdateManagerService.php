@@ -41,7 +41,43 @@ class UpdateManagerService
     }
 
     /**
-     * Check if a core system update is available on GitHub
+     * Installed GitHub commit (main) this copy is synced to.
+     * Old installs without the marker start from the last pre-direct-update commit.
+     */
+    public function getInstalledCommit(): string
+    {
+        $file = storage_path('app/installed_commit.txt');
+        if (is_file($file)) {
+            $sha = trim((string) file_get_contents($file));
+            if (preg_match('/^[0-9a-f]{40}$/', $sha)) {
+                return $sha;
+            }
+        }
+        return '19e8cd9d8d98aa4e1779d92e40ef931a623db9f7';
+    }
+
+    protected function fetchMainCommit(): ?string
+    {
+        try {
+            $headers = ['User-Agent' => $this->userAgent];
+            $token = config('services.github.token') ?? env('GITHUB_TOKEN');
+            if (!empty($token)) {
+                $headers['Authorization'] = 'Bearer ' . $token;
+            }
+            $r = Http::withHeaders($headers)->timeout(15)
+                ->get('https://api.github.com/repos/' . $this->getCoreRepository() . '/commits/main');
+            if ($r->successful() && preg_match('/^[0-9a-f]{40}$/', (string) $r->json('sha'))) {
+                return $r->json('sha');
+            }
+        } catch (Exception $e) {
+            Log::warning('[UpdateManagerService] main commit check failed: ' . $e->getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * Direct GitHub update check: any change on main = update available.
+     * No version bump or release needed. Same commit = up to date.
      */
     public function checkCoreUpdate(bool $force = false): array
     {
@@ -50,11 +86,37 @@ class UpdateManagerService
             Cache::forget($cacheKey);
         }
 
-        return Cache::remember($cacheKey, now()->addHours(6), function () {
+        return Cache::remember($cacheKey, now()->addMinutes(10), function () {
             $currentVersion = $this->getCoreCurrentVersion();
-            $repo = $this->getCoreRepository();
+            $installed = $this->getInstalledCommit();
+            $main = $this->fetchMainCommit();
+            $hasUpdate = $main !== null && $main !== $installed;
+            $changelogHtml = '<p>Your core system is up to date!</p>';
+            if ($hasUpdate) {
+                $changelogHtml = '<p><strong>Good news!</strong> A fresh update with improvements has arrived. Press update to get the latest.</p><p>Your .env, database data and plugins will not be touched.</p>';
+            }
+            $lastUpdate = null;
+            $lastFile = storage_path('app/last_update.json');
+            if (is_file($lastFile)) {
+                $lastUpdate = json_decode((string) file_get_contents($lastFile), true);
+            }
 
-            return $this->fetchGitHubReleaseInfo($repo, $currentVersion);
+            return [
+                'has_update'      => $hasUpdate,
+                'current_version' => $currentVersion,
+                'latest_version'  => $currentVersion,
+                'installed_commit' => $installed,
+                'latest_commit'   => $main,
+                'release_name'    => 'Leon Telecom update',
+                'release_date'    => '-',
+                'changelog_raw'   => $hasUpdate
+                    ? 'A fresh update is available from Leon Telecom server. Press update to get the latest. Your .env, database data and plugins will not be touched.'
+                    : 'Your core system is up to date!',
+                'changelog_html'  => $changelogHtml,
+                'last_update'     => $lastUpdate,
+                'html_url'        => 'https://github.com/' . $this->getCoreRepository(),
+                'checked_at'      => now()->format('d M, Y h:i A'),
+            ];
         });
     }
 
@@ -147,60 +209,103 @@ class UpdateManagerService
     }
 
     /**
-     * Perform Core System Update
-     * Dual Mode: Uses Git pull (diff-only) if available, or cPanel Safe ZIP package merge fallback
+     * Perform Core System Update directly from GitHub main.
+     * Downloads only files changed since the installed commit and deletes
+     * files removed on GitHub, so the copy matches GitHub exactly.
+     * Never touches .env, storage, plugins or database data.
      */
     public function performCoreUpdate(): array
     {
         $outputLogs = [];
         $baseDir = base_path();
         $repoSlug = $this->getCoreRepository();
+        $installed = $this->getInstalledCommit();
+        $main = $this->fetchMainCommit();
 
-        $updateInfo = $this->checkCoreUpdate();
-        $latestTag = $updateInfo['latest_version'] ?? 'main';
-
-        $usedMode = 'git';
-        $canUseGit = is_dir("{$baseDir}/.git") && $this->isGitAvailable();
-
-        if ($canUseGit) {
-            try {
-                $gitPull = Process::path($baseDir)->timeout(180)->run('git pull origin main 2>&1');
-                $outputLogs[] = "=== Git Pull [Core System] ===\n" . $gitPull->output();
-
-                if (!$gitPull->successful()) {
-                    $outputLogs[] = "Git pull failed, falling back to direct ZIP package update...";
-                    $canUseGit = false;
-                }
-            } catch (Exception $ge) {
-                $outputLogs[] = "Git execution failed ({$ge->getMessage()}), falling back to direct ZIP package update...";
-                $canUseGit = false;
-            }
+        if ($main === null) {
+            return ['success' => false, 'output' => 'Could not reach GitHub.', 'message' => 'Could not reach Leon Telecom server. Please try again.'];
         }
-
-        // If not Git or Git pull failed: Use ZIP Fallback (cPanel / Shared Hosting mode)
-        if (!$canUseGit) {
-            $usedMode = 'zip';
-            // Exclude user-specific files during core overwrite:
-            $excludes = [
-                '.env',
-                'storage',
-                'plugins',
-                'public/storage',
-                '.git',
-                'node_modules',
-            ];
-            $zipSuccess = $this->downloadAndExtractGitHubZip($repoSlug, $latestTag, $baseDir, $outputLogs, $excludes);
-            if (!$zipSuccess) {
-                return [
-                    'success' => false,
-                    'output'  => implode("\n\n", $outputLogs),
-                    'message' => 'Core system update via ZIP failed.',
-                ];
-            }
+        if ($main === $installed) {
+            return ['success' => true, 'output' => 'Already up to date.', 'new_version' => $this->getCoreCurrentVersion(), 'mode' => 'github-main', 'message' => 'Your core system is up to date!'];
         }
 
         try {
-            // Self-healing: if payment_gateway_settings table already exists, mark migration as done to avoid 1050 error
+            $headers = ['User-Agent' => $this->userAgent];
+            $token = config('services.github.token') ?? env('GITHUB_TOKEN');
+            if (!empty($token)) {
+                $headers['Authorization'] = 'Bearer ' . $token;
+            }
+            $compare = Http::withHeaders($headers)->timeout(30)
+                ->get("https://api.github.com/repos/{$repoSlug}/compare/{$installed}...{$main}");
+            $files = $compare->successful() ? $compare->json('files') : null;
+            if (!is_array($files)) {
+                // Installed commit not in this repo (repo replaced): sync by tree.
+                $tree = Http::withHeaders($headers)->timeout(60)
+                    ->get("https://api.github.com/repos/{$repoSlug}/git/trees/{$main}?recursive=1");
+                if (!$tree->successful() || !is_array($tree->json('tree'))) {
+                    return ['success' => false, 'output' => 'GitHub tree failed.', 'message' => 'Could not read update from Leon Telecom server.'];
+                }
+                $files = [];
+                foreach ($tree->json('tree') as $item) {
+                    if (($item['type'] ?? '') !== 'blob') continue;
+                    $path = $item['path'];
+                    $local = base_path(str_replace('/', DIRECTORY_SEPARATOR, $path));
+                    $localSha = is_file($local) ? sha1('blob ' . filesize($local) . "\0" . file_get_contents($local)) : null;
+                    if ($localSha !== ($item['sha'] ?? null)) {
+                        $files[] = ['filename' => $path, 'status' => $localSha ? 'modified' : 'added',
+                            'raw_url' => "https://raw.githubusercontent.com/{$repoSlug}/{$main}/" . str_replace('%2F', '/', rawurlencode($path))];
+                    }
+                }
+            }
+
+            $skip = function (string $path): bool {
+                return $path === '.env'
+                    || str_starts_with($path, 'storage/')
+                    || str_starts_with($path, 'plugins/')
+                    || str_starts_with($path, 'public/storage/')
+                    || str_starts_with($path, '.git/');
+            };
+
+            $changed = 0;
+            $applied = [];
+            foreach ($files as $file) {
+                $path = $file['filename'] ?? '';
+                $status = $file['status'] ?? '';
+                if ($path === '' || $skip($path)) {
+                    continue;
+                }
+                $target = $baseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+                if ($status === 'removed') {
+                    if (is_file($target)) {
+                        unlink($target);
+                        $changed++;
+                        $outputLogs[] = "Deleted {$path}";
+                        $applied[] = "Deleted: {$path}";
+                    }
+                    continue;
+                }
+                if (!empty($file['previous_filename']) && !$skip($file['previous_filename'])) {
+                    $old = $baseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $file['previous_filename']);
+                    if (is_file($old)) {
+                        unlink($old);
+                    }
+                }
+                $rawUrl = $file['raw_url'] ?? null;
+                if (!$rawUrl) {
+                    continue;
+                }
+                $download = Http::withHeaders($headers)->timeout(60)->get($rawUrl);
+                if (!$download->successful()) {
+                    return ['success' => false, 'output' => implode("\n", $outputLogs), 'message' => "Failed to download {$path} from Leon Telecom server."];
+                }
+                File::ensureDirectoryExists(dirname($target));
+                file_put_contents($target, $download->body());
+                $changed++;
+                $outputLogs[] = "Updated {$path}";
+                $applied[] = (($status === 'added') ? 'Added: ' : 'Updated: ') . $path;
+            }
+            $outputLogs[] = "Changed files applied: {$changed}";
+
             try {
                 if (\Illuminate\Support\Facades\Schema::hasTable('payment_gateway_settings')) {
                     \Illuminate\Support\Facades\DB::table('migrations')->insertOrIgnore([
@@ -209,35 +314,48 @@ class UpdateManagerService
                     ]);
                 }
             } catch (\Throwable $ignored) {
-                // Ignore DB error if migrations table doesn't exist yet
             }
 
-            // Run Database Migrations
+            // Fix old default site name left in database by old installs
+            try {
+                foreach (['site_favicon', 'favicon'] as $key) {
+                    \App\Models\MainSiteData::setValue($key, 'images/favicon.png');
+                }
+                foreach (['site_name', 'site_title', 'portal_name'] as $key) {
+                    \App\Models\MainSiteData::where('type', $key)
+                        ->whereIn('value', ['Code Pagol', 'CodePagol'])
+                        ->update(['value' => 'Leon Telecom']);
+                }
+            } catch (\Throwable $ignored) {
+            }
+
             Artisan::call('migrate', ['--force' => true]);
             $outputLogs[] = "=== Migrations ===\n" . Artisan::output();
-
-            // Clear Caches
             Artisan::call('optimize:clear');
             $outputLogs[] = "=== Cache Clear ===\n" . Artisan::output();
 
-            // Clear update check cache
+            File::ensureDirectoryExists(storage_path('app'));
+            file_put_contents(storage_path('app/installed_commit.txt'), $main);
+            file_put_contents(storage_path('app/last_update.json'), json_encode([
+                'at' => now()->format('d M, Y h:i A'),
+                'files' => $applied,
+            ]));
             Cache::forget('core_system_update_check');
 
             $newVersion = $this->getCoreCurrentVersion();
-
             return [
                 'success'     => true,
                 'output'      => implode("\n\n", $outputLogs),
                 'new_version' => $newVersion,
-                'mode'        => $usedMode,
-                'message'     => "System updated successfully to v{$newVersion} (" . ($usedMode === 'git' ? 'Git Diff' : 'cPanel Safe ZIP Merge') . ")!",
+                'mode'        => 'github-main',
+                'message'     => "System updated successfully!",
             ];
         } catch (Exception $e) {
-            Log::error("[UpdateManagerService] Core post-update error: {$e->getMessage()}");
+            Log::error("[UpdateManagerService] Core update error: {$e->getMessage()}");
             return [
                 'success' => false,
                 'output'  => implode("\n\n", $outputLogs) . "\n\nError: " . $e->getMessage(),
-                'message' => 'Post-update steps failed: ' . $e->getMessage(),
+                'message' => 'Update failed: ' . $e->getMessage(),
             ];
         }
     }
@@ -379,7 +497,7 @@ class UpdateManagerService
             }
 
             if (!$downloaded || !file_exists($tempZip)) {
-                $outputLogs[] = "Error: Failed to download release ZIP from GitHub.";
+                $outputLogs[] = "Error: Failed to download release ZIP from Leon Telecom server.";
                 return false;
             }
 
