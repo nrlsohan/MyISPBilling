@@ -1,0 +1,79 @@
+{
+    "name": "spatie/laravel-backup-server",
+    "description": "Backup multiple applications",
+    "keywords": [
+        "spatie",
+        "laravel-backup-server"
+    ],
+    "homepage": "https://github.com/spatie/laravel-backup-server",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Freek Van der Herten",
+            "email": "freek@spatie.be",
+            "homepage": "https://spatie.be",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "dragonmantank/cron-expression": "^3.3.3",
+        "illuminate/console": "^10.0|^11.0|^12.0",
+        "illuminate/contracts": "^10.0|^11.0|^12.0",
+        "illuminate/events": "^10.0|^11.0|^12.0",
+        "illuminate/notifications": "^10.0|^11.0|^12.0",
+        "illuminate/queue": "^10.0|^11.0|^12.0",
+        "illuminate/support": "^10.0|^11.0|^12.0",
+        "laravel/slack-notification-channel": "^3.2",
+        "spatie/regex": "^3.1.1",
+        "spatie/ssh": "^1.10"
+    },
+    "require-dev": {
+        "mockery/mockery": "^1.6.9",
+        "orchestra/testbench": "^8.0|^9.0|^10.0",
+        "pestphp/pest": "^2.34|^3.0",
+        "pestphp/pest-plugin-type-coverage": "^2.8|^3.0",
+        "phpunit/phpunit": "^10.5.13|^11.0",
+        "rector/rector": "^2.1",
+        "spatie/docker": "^1.12",
+        "spatie/test-time": "^1.3.3",
+        "symfony/var-dumper": "^6.0|^7.0.4|^8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Spatie\\BackupServer\\": "src"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Spatie\\BackupServer\\Tests\\Database\\Factories\\": "tests/database/Factories",
+            "Spatie\\BackupServer\\Tests\\": "tests"
+
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/pest --compact",
+        "test-coverage": "vendor/bin/pest --coverage",
+        "format": "vendor/bin/pint",
+        "rector": "vendor/bin/rector --dry-run",
+        "build-docker": "docker build -t spatie/laravel-backup-server-tests ./tests/docker"
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Spatie\\BackupServer\\BackupServerServiceProvider"
+            ],
+            "aliases": {
+                "BackupServer": "Spatie\\BackupServer\\BackupServerFacade"
+            }
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}

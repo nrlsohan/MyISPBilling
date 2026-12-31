@@ -1,0 +1,69 @@
+[
+    {
+        "id": "inventory-manager",
+        "name": "Inventory & Asset Manager",
+        "version": "1.0.1",
+        "description": "Comprehensive ISP inventory and hardware tracking: routers, ONUs, switches, cables, customer deployments, damage replacement, and expense integration.",
+        "author": "Leon Telecom",
+        "author_url": "https://leontelecom.xyz",
+        "icon": "bi-boxes",
+        "category": "Hardware & Inventory",
+        "repository": "https://github.com/CodePagol/ISP-Billing-inventory-manager",
+        "download_url": "https://github.com/CodePagol/ISP-Billing-inventory-manager/archive/refs/tags/v1.0.1.zip",
+        "is_free": true,
+        "tags": [
+            "inventory",
+            "hardware",
+            "routers",
+            "onus",
+            "assets",
+            "expenses"
+        ]
+    },
+    {
+        "id": "olt-manager-free",
+        "name": "OLT Manager (Free Demo)",
+        "version": "1.2.0",
+        "description": "EPON/GPON OLT Manager by Kazi Shohan: Generic/Huawei/ZTE/FiberHome/BDCOM/VSOL OLT Telnet connection, online/offline dashboard card. (Demo build; ONU/signal features coming.)",
+        "author": "Kazi Shohan",
+        "author_url": "https://github.com/nrlsohan",
+        "icon": "bi-hdd-network",
+        "category": "Networking & OLT",
+        "repository": "https://github.com/nrlsohan/MyISPBilling-olt-manager-free",
+        "download_url": "https://github.com/nrlsohan/MyISPBilling-olt-manager-free/archive/refs/tags/v1.2.0.zip",
+        "is_free": true,
+        "tags": [
+            "olt",
+            "epon",
+            "gpon",
+            "pon",
+            "onu",
+            "network"
+        ]
+    },
+    {
+        "id": "olt-manager",
+        "name": "OLT Manager (Demo)",
+        "version": "1.2.0",
+        "description": "EPON/GPON OLT Manager by Kazi Shohan: Generic/Huawei/ZTE/FiberHome/BDCOM/VSOL OLT Telnet connection, online/offline dashboard card. (Demo build; ONU/signal features coming.)",
+        "author": "Kazi Shohan",
+        "author_url": "https://github.com/nrlsohan",
+        "icon": "bi-hdd-network",
+        "category": "Networking & OLT",
+        "repository": "https://github.com/nrlsohan/MyISPBilling-olt-manager",
+        "download_url": "https://github.com/nrlsohan/MyISPBilling-olt-manager/archive/refs/tags/v1.2.0.zip",
+        "is_free": false,
+        "price": "৳200",
+        "purchase_url": "https://leontelecom.xyz",
+        "requires_credentials": true,
+        "license_download_endpoint": "https://leontelecom.xyz/api/plugins/download",
+        "tags": [
+            "olt",
+            "epon",
+            "gpon",
+            "pon",
+            "onu",
+            "network"
+        ]
+    }
+]
